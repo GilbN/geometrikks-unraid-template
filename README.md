@@ -17,7 +17,22 @@ Add `geometrikks-timescaledb` from Community Apps. Set a **POSTGRES_PASSWORD** -
 
 The DB Port config (default `5432`) is exposed to your LAN so the app container can reach it.
 
-The template starts Postgres with `timescaledb.max_background_workers=40` (and the matching `max_parallel_workers` / `max_worker_processes`). GeoMetrikks registers around 32 TimescaleDB jobs whose refresh policies all fire on the same tick, and the image's default of 16 workers can't cover that: the database log fills with `failed to launch job ... out of background workers` and continuous aggregates stop refreshing. If you installed this template before September 2026, remove and re-add the container to pick the setting up, or add the three `-c` flags yourself under Post Arguments.
+The template starts Postgres with `timescaledb.max_background_workers=40` (and the matching `max_parallel_workers` / `max_worker_processes`). GeoMetrikks registers 37 TimescaleDB jobs whose refresh policies all fire on the same tick, and the image's default of 16 workers can't cover that: the database log fills with `failed to launch job ... out of background workers` and continuous aggregates stop refreshing. If you installed this template before September 2026, remove and re-add the container to pick the setting up, or add the three `-c` flags yourself under Post Arguments.
+
+#### Updating the database image
+
+The `timescale/timescaledb-ha` image ships several TimescaleDB versions, and a database keeps the one it was created with. Pulling a newer image doesn't update the extensions inside your database, and since GeoMetrikks 0.28.0 *Settings > Status* warns when they are behind. Old TimescaleDB versions on newer PostgreSQL releases also fill the database log with `cannot drop portal "" while it is being set up` from every background job.
+
+To update the extensions, stop the `geometrikks` container, then run this from the Unraid terminal:
+
+```bash
+for db in geometrikks postgres; do
+  docker exec geometrikks-timescaledb psql -X -v ON_ERROR_STOP=1 -U geouser -d "$db" \
+    -c "ALTER EXTENSION timescaledb UPDATE;" -c "ALTER EXTENSION timescaledb_toolkit UPDATE;"
+done
+```
+
+Start `geometrikks` again and the warning clears. If you changed POSTGRES_USER or POSTGRES_DB, replace `geouser` or `geometrikks` in the command with your values. The [Upgrading page](https://geometrikks.dev/docs/get-started/upgrading/#database-image-updates) explains each step and how to check the versions first.
 
 ### 2. Install the app
 
@@ -87,7 +102,21 @@ If Alloy or Promtail already ships your proxy's access logs to Loki, GeoMetrikks
 - **LOKI_QUERIES** - one LogQL stream selector, e.g. `{job="traefik"}`, or a JSON list of them, one source each.
 - **LOKI_SERVER_NAMES** - optional, one name per selector. Without it every selector gets the first **LOGPARSER_SERVER_NAME**.
 
+For proxy error logs, add **LOKI_ERROR_LOG_QUERIES** with a selector for the error stream and, if your proxy isn't nginx, **LOKI_ERROR_LOG_FORMATS** set to `caddy-json` or `traefik-json`. **LOKI_URL** with only error queries works too.
+
 **LOKI_USERNAME** and **LOKI_PASSWORD** go together, for a Loki behind basic auth. The file in **LOGPARSER_LOG_PATHS** is still tailed next to Loki. Loki has to hold the raw access-log line, and Traefik's start-time timestamps need care. The [Loki page](https://geometrikks.dev/docs/sources/loki/) covers both.
+
+### Proxy error logs
+
+GeoMetrikks 0.28.0 reads your proxy's error log too. The Error Logs page groups repeated messages into problems. For nginx and Caddy, a 4xx or 5xx row in Access Logs also shows the matching error line. Error logs stay off until you set **LOGPARSER_ERROR_LOG_PATHS**, or **LOKI_ERROR_LOG_QUERIES** for Loki.
+
+- **SWAG** writes `error.log` next to `access.log`, so with the default *Access Logs* mount set **LOGPARSER_ERROR_LOG_PATHS** to `/var/log/access/error.log`.
+- **Nginx Proxy Manager** writes one error file per host. Add one combined `error_log` line to its custom config instead and point the variable at that file.
+- **Caddy** and **Traefik** need their error or operational log written as JSON to a file in the mounted folder, and **LOGPARSER_ERROR_LOG_FORMATS** set to `caddy-json` or `traefik-json`. Unlike access logs, error log formats aren't auto-detected.
+
+Nginx writes error times without a time zone, so GeoMetrikks reads them in the container's `TZ`. Unraid sets that to your server's time zone, which is what SWAG uses as well. If your proxy runs in another zone, set **LOGPARSER_ERROR_LOG_TIMEZONES** (under advanced). With several proxies, give each error log the same server name as its access log in **LOGPARSER_ERROR_LOG_SERVER_NAMES** (also under advanced), or GeoMetrikks can't link an error to its request.
+
+The [Proxy error logs page](https://geometrikks.dev/docs/sources/error-logs/) has the config for each proxy.
 
 ### Spamhaus DROP and AbuseIPDB
 
@@ -121,7 +150,8 @@ Two databases are downloaded into the *GeoIP Data* mount: City, which drives the
 
 - Full documentation: <https://geometrikks.dev/docs/>. Every environment variable is in the [configuration reference](https://geometrikks.dev/docs/reference/configuration/). Most of it is exposed as "advanced" settings on the `geometrikks` template - expand "Show more settings" when adding the container to see log parser tuning, log rotation, analytics retention, and map settings. Settings the template leaves out use the app's defaults, and you can add them with "Add another Path, Port, Variable".
 - **LOGPARSER_IGNORE_IPS** is worth setting: give it your own public IP (or any CIDR) to drop that traffic entirely - no geo event, access log or debug row. LAN traffic is never ingested in the first place, so this is for your own WAN-side hits.
-- Reaching the UI through a TLS reverse proxy? Set **APP_SESSION_SECURE=true**, and put your proxy's IP/CIDR in **APP_TRUSTED_PROXIES** (e.g. `172.17.0.0/16`) so client IPs are read from `X-Forwarded-For`. Leave `APP_SESSION_SECURE` at `false` if you browse to `http://<unraid-ip>:8000` directly, or logins won't stick.
+- Reaching the UI through a TLS reverse proxy? Set **APP_SESSION_SECURE=true**, and put your proxy's IP/CIDR in **APP_TRUSTED_PROXIES** (e.g. `172.17.0.0/16`) so client IPs are read from `X-Forwarded-For`. **APP_TRUSTED_PROXIES** has to cover the proxy that connects to the container, so if SWAG and GeoMetrikks share a custom Docker network, use that network's subnet. CDN ranges go next to it, not instead of it. Leave `APP_SESSION_SECURE` at `false` if you browse to `http://<unraid-ip>:8000` directly, or logins won't stick.
+- Since GeoMetrikks 0.28.0, per-request HTTP log lines only reach the app log with **LOG_LEVEL=DEBUG**.
 - GeoMetrikks 0.23.0 dropped **API_LOG_LEVEL**, **API_HOST**, **API_PORT**, **APP_NAME**, **APP_DESCRIPTION**, **GEOIP_VALIDATE_DB_PATH** and **GEOIP_VALIDATE_LOCALES**. The app ignores them now, so delete any an older container still has. If you set API_LOG_LEVEL, move the value to **LOG_LEVEL**.
 - Every 12 hours the app asks api.github.com whether a newer release is out and shows it on *Settings > About*. The request carries nothing about your install. Set **APP_UPDATE_CHECK=false** (under advanced) to turn it off.
 - **APP_PROXY_ADVISORY** puts a warning on *Settings > Status* when the traffic in a tailed file comes from CDN or private addresses, which means your proxy is logging the hop in front of it instead of the visitor. Set it to `false` if that's deliberate (Tailscale-only access, a CDN you front on purpose).

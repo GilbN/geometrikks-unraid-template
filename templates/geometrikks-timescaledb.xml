@@ -23,7 +23,7 @@
 </Changes>
   <Date>2026-10-07</Date>
   <ExtraParams>--restart=unless-stopped --shm-size=512m --user 99:100</ExtraParams>
-  <!-- GeoMetrikks registers ~32 TimescaleDB background jobs and its continuous
+  <!-- GeoMetrikks registers 37 TimescaleDB background jobs and its continuous
        aggregate refresh policies all fire on the same tick. The image default
        (timescaledb.max_background_workers=16) cannot cover that burst.
        max_worker_processes must hold the whole pool: background workers plus
