@@ -116,6 +116,8 @@ GeoMetrikks 0.28.0 reads your proxy's error log too. The Error Logs page groups 
 
 Nginx writes error times without a time zone, so GeoMetrikks reads them in the container's `TZ`. Unraid sets that to your server's time zone, which is what SWAG uses as well. If your proxy runs in another zone, set **LOGPARSER_ERROR_LOG_TIMEZONES** (under advanced). With several proxies, give each error log the same server name as its access log in **LOGPARSER_ERROR_LOG_SERVER_NAMES** (also under advanced), or GeoMetrikks can't link an error to its request.
 
+If you run agents, [upgrade the main app and all agents together](https://geometrikks.dev/docs/get-started/upgrading/#several-instances). In GeoMetrikks 0.29.0, [acknowledging a problem](https://geometrikks.dev/docs/sources/error-logs/#acknowledge-a-problem) silences its alerts across devices. GeoMetrikks alerts you again if the error returns after 24 quiet hours. Older agents can miss that recurrence.
+
 The [Proxy error logs page](https://geometrikks.dev/docs/sources/error-logs/) has the config for each proxy.
 
 ### Spamhaus DROP and AbuseIPDB
